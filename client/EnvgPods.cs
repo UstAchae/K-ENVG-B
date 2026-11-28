@@ -141,7 +141,6 @@ internal static class EnvgPods
     private static Renderer? _deviceRenderer;
     private static Transform? _cupsOf;
     private static bool _loggedCups;
-    private static int _cupSyncLogs;
     private static void CupsAsDevice()
     {
         if (_podL == null || _cupL == null)
@@ -188,14 +187,6 @@ internal static class EnvgPods
         {
             if (c == null)
                 continue;
-            if (c.enabled != d.enabled || c.shadowCastingMode != d.shadowCastingMode || c.forceRenderingOff != d.forceRenderingOff)
-            {
-                if (_cupSyncLogs < 4)
-                {
-                    _cupSyncLogs++;
-                    EnvgFusionPlugin.Log?.LogInfo("ENVG-B eyecups follow the device: now shown " + d.enabled + ", shadows " + d.shadowCastingMode + ", off " + d.forceRenderingOff + " (were shown " + c.enabled + ", shadows " + c.shadowCastingMode + ", off " + c.forceRenderingOff + ")");
-                }
-            }
             if (c.enabled != d.enabled) c.enabled = d.enabled;
             if (c.shadowCastingMode != d.shadowCastingMode) c.shadowCastingMode = d.shadowCastingMode;
             if (c.forceRenderingOff != d.forceRenderingOff) c.forceRenderingOff = d.forceRenderingOff;
