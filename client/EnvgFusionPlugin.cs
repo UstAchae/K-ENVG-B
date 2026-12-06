@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.47";
+    public const string Version = "0.73.48";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -1521,9 +1521,9 @@ internal static class EnvgFusion
     // depth, into a mask at the frame's size: the thermal picture is left out there (see the shader's scopeLens).
     private static Material? _lensMaskMaterial;
     private static RenderTexture? _lensMask;
-    private static readonly int LensMaskId = Shader.PropertyToID("_EnvgLensMask"), LensMaskOnId = Shader.PropertyToID("_EnvgLensMaskOn");
+    private static readonly int LensMaskId = Shader.PropertyToID("_EnvgLensMask"), LensMaskOnId = Shader.PropertyToID("_EnvgLensMaskOn"), LensMaskTempId = Shader.PropertyToID("_EnvgLensMaskTemp");
     private static bool _loggedLensMask;
-    private static void DrawScopeLens(CommandBuffer cb, Camera main, Vector2 jitter, bool lensCamera)
+    private static void DrawScopeLens(CommandBuffer cb, Camera main, Vector2 jitter, bool lensCamera, RenderTexture like)
     {
         Renderer? lens = null;
         try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
@@ -1532,7 +1532,10 @@ internal static class EnvgFusion
             Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
             return;
         }
-        int w = Mathf.Max(main.pixelWidth, 1), h = Mathf.Max(main.pixelHeight, 1);
+        // (into the thermal picture's own pixels, as the picture itself and the bodies are copied: drawn at the camera's
+        // target size over its depth, then through pass 25 with the frame's crop and sub-pixel offset. Drawn straight at
+        // the camera's pixel size it was off from the thermal picture with the lens camera off: the user's, 2026-12-06)
+        int w = Mathf.Max(like.width, 1), h = Mathf.Max(like.height, 1);
         if (_lensMask == null || _lensMask.width != w || _lensMask.height != h)
         {
             if (_lensMask != null)
@@ -1543,11 +1546,14 @@ internal static class EnvgFusion
             _lensMask = new RenderTexture(w, h, 0, RenderTextureFormat.R8) { name = "Justachae ENVG scope lens", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             _lensMask.Create();
         }
-        cb.SetRenderTarget(_lensMask, BuiltinRenderTextureType.CameraTarget);
+        cb.GetTemporaryRT(LensMaskTempId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.R8);
+        cb.SetRenderTarget(LensMaskTempId, BuiltinRenderTextureType.CameraTarget);
         cb.ClearRenderTarget(false, true, Color.clear);
         cb.DrawRenderer(lens, _lensMaskMaterial, 0, 0);
+        cb.Blit(LensMaskTempId, _lensMask, Material, 25);
+        cb.ReleaseTemporaryRT(LensMaskTempId);
         cb.SetGlobalTexture(LensMaskId, _lensMask);
-        Shader.SetGlobalVector(LensMaskOnId, new Vector4(1f, jitter.x, jitter.y, lensCamera ? 1f : 0f));
+        Shader.SetGlobalVector(LensMaskOnId, new Vector4(1f, 0f, 0f, 1f));
         if (!_loggedLensMask)
         {
             _loggedLensMask = true;
@@ -2130,7 +2136,7 @@ internal static class EnvgFusion
         if (lens)
             DrawGlass(_mainCopy, depth, jitter);
         else
-            DrawScopeLens(_mainCopy, source, jitter, lens);
+            DrawScopeLens(_mainCopy, source, jitter, lens, normals);
         _mainCopy.SetGlobalVector(JitterId, Vector4.zero);
         _mainCopy.SetGlobalVector(SrcCropId, Vector4.zero);
 
