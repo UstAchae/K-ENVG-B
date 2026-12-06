@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <OutputType>Library</OutputType>
-    <Version>0.73.48</Version>
+    <Version>0.73.49</Version>
     <AssemblyName>UstAchae.Envgb</AssemblyName>
     <RootNamespace>UstAchae.Envgb</RootNamespace>
     <EnableDynamicLoading>true</EnableDynamicLoading>
