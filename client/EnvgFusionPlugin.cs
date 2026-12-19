@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.53";
+    public const string Version = "0.73.54";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -1597,7 +1597,7 @@ internal static class EnvgFusion
         }
         if (masks)
             cb.ReleaseTemporaryRT(DecalMaskId);
-        // the sights on the gun, now that the thermal picture has the surfaces, the people and the depth behind them
+        // the glass faces of the sights on the gun, now that the thermal picture has the surfaces, the people and the depth behind them
         _sightsLate = 0;
         if (masks && _markPass >= 0)
         {
