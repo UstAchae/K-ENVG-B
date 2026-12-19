@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.58";
+    public const string Version = "0.73.59";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -1418,6 +1418,17 @@ internal static class EnvgFusion
         }
     }
 
+    // gear taken off someone: the game may keep the very same model and put it on whoever wears it next. Glasses looted
+    // off a body sat on the player's own head and were still drawn as that body's warm skin, a fixed outline before the
+    // eye. What is no longer under its owner is not drawn, and the owner's list is made anew the next frame.
+    private static bool TakenOff(Renderer renderer, EFT.Player owner)
+    {
+        if (renderer.transform.IsChildOf(owner.PlayerBody.transform))
+            return false;
+        _bodyRenderers.Remove(owner);
+        return true;
+    }
+
     private static void DrawBodies(CommandBuffer cb)
     {
         if (BodyMask == null)
@@ -1457,6 +1468,8 @@ internal static class EnvgFusion
                 if (renderer == null || !renderer.enabled || !renderer.isVisible || !renderer.gameObject.activeInHierarchy
                     || renderer is ParticleSystemRenderer || renderer is LineRenderer || renderer is TrailRenderer)
                     continue;
+                if (!player.IsYourPlayer && TakenOff(renderer, player))
+                    continue;
                 int subs = renderer.sharedMaterials.Length;
                 for (int sub = 0; sub < subs; sub++)
                     cb.DrawRenderer(renderer, _bodyMaterial, sub, 0);
@@ -1485,6 +1498,8 @@ internal static class EnvgFusion
                 {
                     if (renderer == null || !renderer.enabled || !renderer.isVisible || !renderer.gameObject.activeInHierarchy
                         || renderer is ParticleSystemRenderer || renderer is LineRenderer || renderer is TrailRenderer)
+                        continue;
+                    if (TakenOff(renderer, dead))
                         continue;
                     int subs = renderer.sharedMaterials.Length;
                     for (int sub = 0; sub < subs; sub++)
