@@ -18,6 +18,9 @@ internal sealed class EnvgChainInput
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
     public bool MotionReady;
     public int Width, Height, Oversample = 1;
+    // how fine the pixels are: this many to a sixteenth of a degree. What is so many pixels wide to look right (the
+    // glow, the averages round a point) was set at 16 pixels a degree, and keeps its angle by this
+    public float Grain = 1f;
     public Matrix4x4 CamToWorld = Matrix4x4.identity;
     public Vector2 Tan = Vector2.one;
     public float DeltaTime = 1f / 60f;
@@ -103,6 +106,7 @@ internal static class EnvgChain
     private static readonly int DepthPrevId = Shader.PropertyToID("_EnvgDepthPrev");
     // how many frames the heat's history holds, per pixel (pass 24), ping-pong with the history
     private static RenderTexture? _countA, _countB;
+    private static readonly int GrainId = Shader.PropertyToID("_EnvgGrain");
     private static int _lastFrame = -1;
     private static readonly int HeatCountId = Shader.PropertyToID("_EnvgHeatCount"), HistSizeId = Shader.PropertyToID("_EnvgHistSize");
     private static readonly int HeatHistoryId = Shader.PropertyToID("_EnvgHeatHistory");
@@ -216,6 +220,14 @@ internal static class EnvgChain
         Free(ref _heQuarter);
         Free(ref _foliageWide);
         Free(ref _foliageWideAcross);
+        Free(ref _depthHalf);
+        foreach (RenderTexture[] pair in _halves.Values)
+            for (int i = 0; i < pair.Length; i++)
+            {
+                RenderTexture? each = pair[i];
+                Free(ref each);
+            }
+        _halves.Clear();
         HeSmall = null;
         _heValid = false;
         Free(ref _agcCoarse);
@@ -238,6 +250,8 @@ internal static class EnvgChain
     internal static void Fill(CommandBuffer cb, Material m, EnvgChainInput t)
     {
         int fineWidth = t.Width * t.Oversample, fineHeight = t.Height * t.Oversample;
+        float wide = t.Grain * t.Oversample;
+        cb.SetGlobalVector(GrainId, new Vector4(wide, 0f, 0f, 0f));
         // our own long-wave picture from the deferred buffers: diffuse colour, normals, depth
         cb.SetGlobalTexture(NormalsId, t.Normals);
         cb.SetGlobalTexture(AlbedoId, t.Albedo);
@@ -246,48 +260,61 @@ internal static class EnvgChain
             cb.SetGlobalTexture(BodyId, t.Body);
         cb.SetGlobalMatrix(CamToWorldId, t.CamToWorld);
         cb.SetGlobalVector(TanId, new Vector4(t.Tan.x, t.Tan.y, t.Tan.x, t.Tan.y));
+        // the depth at half the size, for the wide blurs over one surface (Blur)
+        RenderTexture? depthNow = t.Depth;
+        if (depthNow != null && fineWidth >= 32 && fineHeight >= 32)
+        {
+            Ensure(ref _depthHalf, fineWidth / 2, fineHeight / 2, RenderTextureFormat.RGFloat, "Justachae thermal depth, half size");
+            Step(cb, depthNow, _depthHalf, m, 39);
+            cb.SetGlobalTexture(DepthHalfId, _depthHalf);
+        }
         if (t.GrassMask != null)
             cb.SetGlobalTexture(GrassMaskId, t.GrassMask);
         cb.SetGlobalVector(GrassGainId, new Vector4(t.GrassGain, t.RoadWarm, 0f, 0f));
         cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.BodyHeat, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
         // only the sun heats surfaces enough to show (lamps and torches don't): the light's heating is scaled by daylight
         cb.SetGlobalVector(ThermoId, new Vector4(t.Air, t.LightHeating * t.Daylight, t.SkyCooling, 800f));
-        // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
-        // and for the temperature (surface orientation without the textures' bumps); in full floats
-        cb.Blit(t.Picture, t.GeoSource, m, 18);
-        Blur(cb, m, t.GeoSource!, t.GeoNear!, 0.5f, fineWidth, fineHeight, t.GeoAcross!);
-        Blur(cb, m, t.GeoNear!, t.GeoFar!, 0.8660254f, fineWidth, fineHeight, t.GeoAcross!);
-        cb.SetGlobalTexture(GeoNearId, t.GeoNear);
-        cb.SetGlobalTexture(GeoFarId, t.GeoFar);
-        // and over several pixels, for how much of the sky a surface sees (a crown as one mass, not its leaf cards)
-        if (t.NormalsSoft != null)
+        // the shapes' outlines (and the foliage, which only they ask about): worked out only where they are drawn. They
+        // are off (几何轮廓强度 0), and were worked out every frame all the same
+        if (t.GeometryEdges > 0f || !t.NativeMethod)
         {
-            Blur(cb, m, t.GeoFar!, t.NormalsSoft, 4f * t.Oversample, fineWidth, fineHeight, t.GeoAcross!, true);
-            cb.SetGlobalTexture(NormalsSoftId, t.NormalsSoft);
+            // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
+            // and for the temperature (surface orientation without the textures' bumps); in full floats
+            Step(cb, t.Picture, t.GeoSource, m, 18);
+            Blur(cb, m, t.GeoSource!, t.GeoNear!, 0.5f, fineWidth, fineHeight, t.GeoAcross!);
+            Blur(cb, m, t.GeoNear!, t.GeoFar!, 0.8660254f, fineWidth, fineHeight, t.GeoAcross!);
+            cb.SetGlobalTexture(GeoNearId, t.GeoNear);
+            cb.SetGlobalTexture(GeoFarId, t.GeoFar);
+            // and over several pixels, for how much of the sky a surface sees (a crown as one mass, not its leaf cards)
+            if (t.NormalsSoft != null)
+            {
+                Blur(cb, m, t.GeoFar!, t.NormalsSoft, 4f * wide, fineWidth, fineHeight, t.GeoAcross!, true);
+                cb.SetGlobalTexture(NormalsSoftId, t.NormalsSoft);
+            }
+            else
+                cb.SetGlobalTexture(NormalsSoftId, t.GeoFar);
+            // foliage: where rough surfaces crowd (a crown, a bush), over about five pixels
+            if (t.Foliage != null)
+            {
+                Step(cb, t.Picture, t.Foliage, m, 28);
+                Blur(cb, m, t.Foliage, t.Foliage, 4f * wide, fineWidth, fineHeight, t.Across!);
+                cb.SetGlobalTexture(FoliageId, t.Foliage);
+                // and over a wide area, at a quarter of the size (a road against the gaps between tufts)
+                int qw = Mathf.Max(fineWidth / 4, 8), qh = Mathf.Max(fineHeight / 4, 8);
+                Ensure(ref _foliageWide, qw, qh, RenderTextureFormat.RHalf, "Justachae ENVG foliage, wide");
+                Ensure(ref _foliageWideAcross, qw, qh, RenderTextureFormat.RHalf, "Justachae ENVG foliage, wide across");
+                // (the ground's cover only: a tree's crown must not make the ground round its foot count as grass)
+                Step(cb, t.Foliage, _foliageWide, m, 31);
+                Blur(cb, m, _foliageWide!, _foliageWide!, 3f * wide, qw, qh, _foliageWideAcross!);
+                cb.SetGlobalTexture(FoliageWideId, _foliageWide);
+            }
         }
-        else
-            cb.SetGlobalTexture(NormalsSoftId, t.GeoFar);
-        Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * t.Oversample, fineWidth, fineHeight, t.Across!, true);
+        Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, t.Across!, true);
         cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
-        // foliage: where rough surfaces crowd (a crown, a bush), over about five pixels
-        if (t.Foliage != null)
-        {
-            cb.Blit(t.Picture, t.Foliage, m, 28);
-            Blur(cb, m, t.Foliage, t.Foliage, 4f * t.Oversample, fineWidth, fineHeight, t.Across!);
-            cb.SetGlobalTexture(FoliageId, t.Foliage);
-            // and over a wide area, at a quarter of the size (a road against the gaps between tufts)
-            int qw = Mathf.Max(fineWidth / 4, 8), qh = Mathf.Max(fineHeight / 4, 8);
-            Ensure(ref _foliageWide, qw, qh, RenderTextureFormat.RHalf, "Justachae ENVG foliage, wide");
-            Ensure(ref _foliageWideAcross, qw, qh, RenderTextureFormat.RHalf, "Justachae ENVG foliage, wide across");
-            // (the ground's cover only: a tree's crown must not make the ground round its foot count as grass)
-            cb.Blit(t.Foliage, _foliageWide, m, 31);
-            Blur(cb, m, _foliageWide!, _foliageWide!, 3f, qw, qh, _foliageWideAcross!);
-            cb.SetGlobalTexture(FoliageWideId, _foliageWide);
-        }
-        cb.Blit(t.Picture, t.Heat2x, m, 14);
+        Step(cb, t.Picture, t.Heat2x, m, 14);
         // seams between meshes that see no surface are filled from the surfaces around; the geometric edges into g
-        cb.Blit(t.Heat2x, t.Seams, m, 16);
-        cb.Blit(t.Seams, t.HistoryB);
+        Step(cb, t.Heat2x, t.Seams, m, 16);
+        Step(cb, t.Seams, t.HistoryB);
         // followed in time (the jittered copy's edges settle, as the game's TAA settles its picture)
         // (a gap in the frames, the thermal picture off for a while, leaves the history stale: it starts anew. The gap
         // is in the frames this chain was RUN, not filled: it is filled every frame the device is on, but run only when
@@ -328,9 +355,9 @@ internal static class EnvgChain
             if (depthPrevOk)
                 cb.SetGlobalTexture(DepthPrevId, _depthPrev);
             cb.SetGlobalVector(HeatTemporalId, new Vector4(_heatHistoryValid ? t.HeatTemporal : 0f, _heatHistoryValid && depthPrevOk ? 1f : 0f, 0f, 0f));
-            cb.Blit(t.HistoryB, next, m, 22);
-            cb.Blit(t.HistoryB, countNow, m, 24);
-            cb.Blit(next, t.HistoryB);
+            Step(cb, t.HistoryB, next, m, 22);
+            Step(cb, t.HistoryB, countNow, m, 24);
+            Step(cb, next, t.HistoryB);
             _heatHistoryValid = true;
         }
         else
@@ -338,17 +365,17 @@ internal static class EnvgChain
         // the base layer for the fused display: the heat averaged over one surface (about three pixels), into alpha
         if (t.HeatBase != null)
         {
-            Blur(cb, m, t.HistoryB, t.HeatBase, 3f * t.Oversample, fineWidth, fineHeight, t.Across!, true);
-            cb.Blit(t.HeatBase, t.HistoryB, m, 30);
+            Blur(cb, m, t.HistoryB, t.HeatBase, 3f * wide, fineWidth, fineHeight, t.Across!, true);
+            Step(cb, t.HeatBase, t.HistoryB, m, 30);
             // and a small copy of the base for the histogram (read back to the CPU)
             HeSmall = Ensure(ref _heSmall, HeWidth, HeHeight, RenderTextureFormat.RFloat, "Justachae ENVG histogram source");
             // averaged down in halving steps (a plain copy picked every few pixels, and as the view swayed the picked
             // ones changed: the percentiles and the whole display breathed)
             RenderTexture heHalf = Ensure(ref _heHalf, Mathf.Max(HeWidth * 2, 2), Mathf.Max(HeHeight * 2, 2), RenderTextureFormat.RFloat, "Justachae ENVG histogram source, half");
             RenderTexture heQuarter = Ensure(ref _heQuarter, Mathf.Max(HeWidth * 4, 4), Mathf.Max(HeHeight * 4, 4), RenderTextureFormat.RFloat, "Justachae ENVG histogram source, quarter");
-            cb.Blit(t.HeatBase, heQuarter);
-            cb.Blit(heQuarter, heHalf);
-            cb.Blit(heHalf, _heSmall);
+            Step(cb, t.HeatBase, heQuarter);
+            Step(cb, heQuarter, heHalf);
+            Step(cb, heHalf, _heSmall);
         }
         // the gain control: the picture's mean and spread over the surfaces only (the cold sky would set the scale and
         // flatten everything on the ground), followed over a second
@@ -359,12 +386,12 @@ internal static class EnvgChain
         Ensure(ref _agcB, 1, 1, RenderTextureFormat.RGFloat, "Justachae ENVG AGC B");
         (_agcA, _agcB) = (_agcB, _agcA);
         cb.SetGlobalVector(ReduceId, new Vector4(4f, 1f / 32f, 1f / 18f, 3f));
-        cb.Blit(t.HistoryB, agcCoarse, m, 9);
+        Step(cb, t.HistoryB, agcCoarse, m, 9);
         cb.SetGlobalVector(ReduceId, new Vector4(8f, 1f, 1f, 2f));
-        cb.Blit(agcCoarse, agcMean, m, 9);
+        Step(cb, agcCoarse, agcMean, m, 9);
         cb.SetGlobalTexture(HistoryId, _agcA);
         cb.SetGlobalVector(LagId, new Vector4(agcFresh ? 1f : 1f - Mathf.Exp(-Mathf.Max(t.DeltaTime, 0f) / 1f), 0f, 0f, 0f));
-        cb.Blit(agcMean, _agcB, m, 10);
+        Step(cb, agcMean, _agcB, m, 10);
         cb.SetGlobalTexture(AgcId, _agcB);
         // the lens's blur (radius in detector pixels, at least half of one) is the filter's centre; the surround is the
         // same at twice the radius
@@ -373,15 +400,15 @@ internal static class EnvgChain
         Blur(cb, m, t.Blurred!, t.Surround!, centre * 1.7320508f * 0.5f, fineWidth, fineHeight, t.Across!);
         cb.SetGlobalTexture(SurroundId, t.Surround);
         // the heat's local mean and mean square (about twelve processing pixels) for local contrast
-        cb.Blit(t.HistoryB, t.LocalSquare, m, 20);
-        Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * t.Oversample, fineWidth, fineHeight, t.Across!);
+        Step(cb, t.HistoryB, t.LocalSquare, m, 20);
+        Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * wide, fineWidth, fineHeight, t.Across!);
         cb.SetGlobalTexture(LocalId, t.LocalMoments);
         // heat edges and geometric edges as one set of lines
         cb.SetGlobalTexture(GeometryId, t.HistoryB);
         cb.SetGlobalVector(GainLimitId, new Vector4(Mathf.Max(t.MinSpread, 0.05f) / 100f, 0f, 0f, 0f));
         cb.SetGlobalVector(FoliageStepId, new Vector4(t.FoliageStepLo, t.FoliageStepHi, 0f, 0f));
         cb.SetGlobalVector(MixId, new Vector4(t.HeatEdges, t.GeometryEdges, t.LocalContrast, t.ShapeNeedsHeat));
-        cb.Blit(t.Blurred, t.Edges, m, 11);
+        Step(cb, t.Blurred, t.Edges, m, 11);
         // like the game's TAA: last frame's edge strength, brought to where things are now by the game's motion vectors
         // and held within this frame's neighbourhood, blended in before the threshold
         RenderTexture followed = t.Edges!;
@@ -393,18 +420,18 @@ internal static class EnvgChain
             cb.SetGlobalTexture(MotionId, t.Motion);
             cb.SetGlobalTexture(EdgeHistoryId, previous);
             cb.SetGlobalVector(TemporalId, new Vector4(_edgeHistoryValid ? t.Temporal : 0f, 0f, 0f, 0f));
-            cb.Blit(t.Edges, next, m, 27);
+            Step(cb, t.Edges, next, m, 27);
             _edgeHistoryValid = true;
             followed = next;
         }
         else
             _edgeHistoryValid = false;
         // each edge's centre line (one pixel wide, along the response's ridge), through the threshold
-        cb.Blit(followed, t.Ridge, m, 26);
+        Step(cb, followed, t.Ridge, m, 26);
         // how crowded the lines are around each point, and their glow
-        cb.Blit(t.Ridge, t.Presence);
-        Blur(cb, m, t.Presence!, t.Density!, 3f * t.Oversample, fineWidth, fineHeight, t.Across!);
-        Blur(cb, m, t.Presence!, t.Glow!, 2.5f * t.Oversample, fineWidth, fineHeight, t.Across!);
+        Step(cb, t.Ridge, t.Presence);
+        Blur(cb, m, t.Presence!, t.Density!, 3f * wide, fineWidth, fineHeight, t.Across!);
+        Blur(cb, m, t.Presence!, t.Glow!, 2.5f * wide, fineWidth, fineHeight, t.Across!);
         cb.SetGlobalTexture(GlowId, t.Glow);
         cb.SetGlobalTexture(DensityId, t.Density);
         cb.SetGlobalVector(DeclutterId, new Vector4(t.Declutter, 0.07f, 0f, 0f));
@@ -413,24 +440,75 @@ internal static class EnvgChain
         {
             Ensure(ref _depthPrev, t.Depth.width, t.Depth.height, RenderTextureFormat.RGFloat, "Justachae ENVG depth, last frame");
             // (written below this frame: valid from the next on)
-            cb.Blit(t.Depth, _depthPrev);
+            Step(cb, t.Depth, _depthPrev);
             _depthPrevValid = true;
         }
+    }
+
+
+    // Offline timing only (EnvgPerfTest): when Steps is set, each blit of the chain is noted with what it reads, writes
+    // and the blur settings it runs with. Null in the game: nothing noted.
+    internal struct StepNote { public Texture From; public RenderTexture To; public int Pass; public Vector4 Wide, Blur; }
+    internal static System.Collections.Generic.List<StepNote>? Steps;
+    private static Vector4 _wideNow, _blurNow;
+    private static void Step(CommandBuffer cb, Texture? from, RenderTexture? to, Material? m = null, int pass = -1)
+    {
+        if (m != null) cb.Blit(from, to, m, pass); else cb.Blit(from, to);
+        if (Steps != null && from != null && to != null)
+            Steps.Add(new StepNote { From = from, To = to, Pass = m != null ? pass : -1, Wide = _wideNow, Blur = _blurNow });
     }
 
     // A gaussian of the given step (sigma about two steps). A wide one is made of several narrow ones (their variances
     // add): taps more than a pixel and a half apart left copies of every edge (a comb) instead of a smooth blur.
     private static readonly int WideId = Shader.PropertyToID("_EnvgWide");
+    // A wide one (a step of 2.5 pixels or more: smooth over a dozen pixels and more) is worked out at half the size:
+    // across on a half-size copy, then down into the full size, each pixel keeping its own value and, over one surface,
+    // its own depth (passes 39 to 41). A quarter of the pixels and half the taps across, half the taps down: the chain's
+    // largest cost (measured offline at the game's size: the wide blurs were three quarters of it).
+    private static readonly int DepthHalfId = Shader.PropertyToID("_EnvgDepthHalf");
+    private static readonly int WideOwnId = Shader.PropertyToID("_EnvgWideOwn");
+    private static RenderTexture? _depthHalf;
+    // the half-size work textures, a pair for each size the wide blurs run at (the sensor's, the wide foliage's): kept,
+    // never made anew between the sizes
+    private static readonly System.Collections.Generic.Dictionary<int, RenderTexture[]> _halves = new System.Collections.Generic.Dictionary<int, RenderTexture[]>();
+    internal static bool HalfWide = true;   // (false only offline, to compare with the full-size blurs)
     internal static void Blur(CommandBuffer cb, Material m, RenderTexture from, RenderTexture to, float step, int width, int height, RenderTexture across, bool sameSurface = false)
     {
         int passes = Mathf.Clamp(Mathf.CeilToInt(step * step / 2.25f), 1, 8);
+        int hw = width / 2, hh = height / 2;
+        if (HalfWide && step >= 2.5f && hw >= 16 && hh >= 16 && (!sameSurface || _depthHalf != null && _depthHalf.width == hw && _depthHalf.height == hh))
+        {
+            int key = hw * 65536 + hh;
+            if (!_halves.TryGetValue(key, out RenderTexture[] pair) || pair[0] == null || pair[1] == null)
+            {
+                RenderTexture? a = null, b = null;
+                pair = new[] { Ensure(ref a, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size"),
+                               Ensure(ref b, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size across") };
+                _halves[key] = pair;
+            }
+            RenderTexture _halfSrc = pair[0], _halfMid = pair[1];
+            float half = step * 0.5f;
+            // (over one surface: one texel of each four, as it is; else their average)
+            if (sameSurface) Step(cb, from, _halfSrc, m, 39); else Step(cb, from, _halfSrc);
+            cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * half, Mathf.Ceil(3f * 1.69f * half), 1f / hw, 0f));
+            Step(cb, _halfSrc, _halfMid, m, sameSurface ? 40 : 33);
+            cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * half, Mathf.Ceil(3f * 1.69f * half), 0f, 1f / hh));
+            if (sameSurface)
+            {
+                cb.SetGlobalTexture(WideOwnId, from);
+                Step(cb, _halfMid, to, m, 41);
+            }
+            else
+                Step(cb, _halfMid, to, m, 33);
+            return;
+        }
         if (passes > 1)
         {
             // as wide as those passes together (sigma 1.69 steps of each, added in squares: 1.69 x the step), in one
-            cb.SetGlobalVector(WideId, new Vector4(1.69f * step, Mathf.Ceil(3f * 1.69f * step), 1f / width, 0f));
-            cb.Blit(from, across, m, sameSurface ? 34 : 33);
-            cb.SetGlobalVector(WideId, new Vector4(1.69f * step, Mathf.Ceil(3f * 1.69f * step), 0f, 1f / height));
-            cb.Blit(across, to, m, sameSurface ? 34 : 33);
+            cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * step, Mathf.Ceil(3f * 1.69f * step), 1f / width, 0f));
+            Step(cb, from, across, m, sameSurface ? 34 : 33);
+            cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * step, Mathf.Ceil(3f * 1.69f * step), 0f, 1f / height));
+            Step(cb, across, to, m, sameSurface ? 34 : 33);
             return;
         }
         float each = step / Mathf.Sqrt(passes);
@@ -438,10 +516,10 @@ internal static class EnvgChain
         RenderTexture source = from;
         for (int k = 0; k < passes; k++)
         {
-            cb.SetGlobalVector(BlurId, new Vector4(each / width, 0f, 0f, 0f));
-            cb.Blit(source, across, m, pass);
-            cb.SetGlobalVector(BlurId, new Vector4(0f, each / height, 0f, 0f));
-            cb.Blit(across, to, m, pass);
+            cb.SetGlobalVector(BlurId, _blurNow = new Vector4(each / width, 0f, 0f, 0f));
+            Step(cb, source, across, m, pass);
+            cb.SetGlobalVector(BlurId, _blurNow = new Vector4(0f, each / height, 0f, 0f));
+            Step(cb, across, to, m, pass);
             source = to;
         }
     }
