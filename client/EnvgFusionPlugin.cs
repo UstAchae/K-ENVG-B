@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.50";
+    public const string Version = "0.73.51";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -265,7 +265,7 @@ internal static class EnvgFusion
     private static int _cropW, _cropH;
 
     // Over the screen (no eyepieces): the thermal field's own part of it, at the screen's centre (its half sizes as
-    // SetFieldAndParallax last set them, with the margin), not the whole screen: drawn whole it was rendered at 2 lens
+    // SetField last set them, with the margin), not the whole screen: drawn whole it was rendered at 2 lens
     // pixels per sensor pixel, and far rubble flickered there that did not in the eyepieces at 3 (the user's, K-3PS-C
     // off); its size only grows, as the eyepieces' crop
     private static Vector2 _screenHalf;
@@ -375,7 +375,6 @@ internal static class EnvgFusion
         EnvgChain.ResetHistory();
         _ringFilled = 0;
     }
-    private static readonly int ParallaxId = Shader.PropertyToID("_EnvgParallax");
     private static readonly int FieldId = Shader.PropertyToID("_EnvgField");
     private static readonly int GlowTexId = Shader.PropertyToID("_EnvgGlow");
     private static readonly AccessTools.FieldRef<SSAAImpl, Material> SsaaMaterial = AccessTools.FieldRefAccess<SSAAImpl, Material>("RenderTextureMaterialBicubic2");
@@ -388,7 +387,7 @@ internal static class EnvgFusion
     }
 
     // the thermal picture's rectangle within the tubes' field, and the thermal lens's height over the tubes
-    private static void SetFieldAndParallax(int width, int height)
+    private static void SetField(int width, int height)
     {
         float field = EnvgFusionPlugin.ThermalField?.Value ?? 1f;
         // the real device's rectangle: 0.68 of the tubes' circle (the screen's height) wide, 0.52 high, times the field: half sizes in uv
@@ -400,7 +399,6 @@ internal static class EnvgFusion
         Material.SetVector(FieldAtId, shown < 1f ? new Vector4(0.5f, 0.5f, shown, 1f) : Vector4.zero);
         // (no shift for the lens's place: the thermal picture lies exactly over the tube's; a shift by a fixed offset
         // doubled near things, the gun, where the per-pixel distance was guessed wrong)
-        Material.SetVector(ParallaxId, Vector4.zero);
     }
 
     // The thermal channel's latency: the lines, their glow and the heat shown from a few frames back (as many as the
@@ -551,7 +549,7 @@ internal static class EnvgFusion
         t.HistoryB = HistoryB; t.Blurred = Blurred; t.Surround = Surround; t.Across = Across; t.Edges = Edges; t.Presence = Presence;
         t.Density = Density; t.Glow = Glow; t.LocalSquare = LocalSquare; t.LocalMoments = LocalMoments; t.Ridge = Ridge;
         t.LitSoft = LitSoft; t.AlbedoSoft = AlbedoSoft; t.Motion = Motion; t.EdgeHistA = EdgeHistA; t.EdgeHistB = EdgeHistB;
-        t.FromMain = true; t.MotionReady = _motionReady; t.Frame = Time.frameCount;
+        t.MotionReady = _motionReady; t.Frame = Time.frameCount;
         t.Width = width; t.Height = height; t.Oversample = Oversample;
         t.CamToWorld = _camToWorld; t.Tan = _tan; t.DeltaTime = Time.unscaledDeltaTime;
         t.Amount = EnvgFusionPlugin.Amount?.Value ?? 1f;
@@ -565,7 +563,7 @@ internal static class EnvgFusion
         t.GeometryEdges = EnvgFusionPlugin.GeometryEdges?.Value ?? 0f;
         t.LocalContrast = EnvgFusionPlugin.LocalContrast?.Value ?? 0.35f;
         t.ShapeNeedsHeat = EnvgFusionPlugin.ShapeNeedsHeat?.Value ?? 1f;
-        t.Temporal = 0.8f;   // the heat's and the lines' history, as the game's TAA (see the shader's pass 36: a few frames while it moves)
+        t.Temporal = 0.8f;   // the heat's and the lines' history, as the game's TAA (see the shader's pass 22: a few frames while it moves)
         t.HeatTemporal = t.Temporal;
         t.Declutter = EnvgFusionPlugin.Declutter?.Value ?? 0f;
         t.MinSpread = EnvgFusionPlugin.MinSpread?.Value ?? 3f;
@@ -645,7 +643,7 @@ internal static class EnvgFusion
                 _loggedScene = true;
                 EnvgFusionPlugin.Log?.LogInfo("ENVG tube picture under the overlay: " + (scene != null ? scene.name + " " + scene.width + "x" + scene.height : "none (no fading in bright places)"));
             }
-            SetFieldAndParallax(width, height);
+            SetField(width, height);
             DelayThermal(show);
             _screenDraw.SetGlobalVector(I2DimId, Vector4.zero);
             _screenDraw.SetRenderTarget(destination);
@@ -721,8 +719,6 @@ internal static class EnvgFusion
         // faded in as the device settles, and out as the right pod (with the thermal module) swings up
         float settled = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, EyepieceLink.Deployed)) * EnvgPods.RightShown;
         Material.SetVector(FieldAtId, new Vector4(at.x, at.y, settled, 1f));
-        // (no shift for the lens's place, as on the screen)
-        Material.SetVector(ParallaxId, Vector4.zero);
         int pass = show == EnvgFusionPlugin.ShowFusion || show == EnvgFusionPlugin.ShowBlackHot ? 21 : 3;
         Material.SetVector(FusionId, new Vector4(show == EnvgFusionPlugin.ShowBlackHot ? -1f : 1f, 0.85f, 0f, 0f));
         Material.SetVector(ScreenTexelId, new Vector4(1f / Mathf.Max(dest.width, 1) / _crop.z, 1f / Mathf.Max(dest.height, 1) / _crop.w, EnvgFusionPlugin.LineWidth?.Value ?? 1.5f, 0f));
@@ -731,12 +727,12 @@ internal static class EnvgFusion
         // the tube's picture at the set gain (0: the tubes dark, the thermal picture alone)
         // (handed to the eyepieces for both tubes when they take it; else applied here to the right one)
         EyepieceLink.SetGain(I2Gain);
-        // (a plain copy whenever nothing is to be dimmed here: the copy through our own pass 37 put green fringes along
+        // (a plain copy whenever nothing is to be dimmed here: the copy through our own pass 23 put green fringes along
         // every bright edge of the tube's picture, in game; found by the user, gone with the plain copy)
         bool dimHere = !EyepieceLink.TakesGain && I2Gain < 0.999f;
         _fuseDraw.SetGlobalVector(I2DimId, new Vector4(dimHere ? 1f - I2Gain : 0f, 0f, 0f, 0f));
         if (dimHere)
-            _fuseDraw.Blit(i2, dest, Material, 37);
+            _fuseDraw.Blit(i2, dest, Material, 23);
         else
             _fuseDraw.Blit(i2, dest);
         _fuseDraw.SetRenderTarget(dest);
@@ -891,9 +887,9 @@ internal static class EnvgFusion
 
     private static void RecordGrassMask(System.Collections.IList list, int layerMask)
     {
-        if (_main == null || !GrassMaskWanted)
+        if (_main == null || _lensCam == null || !GrassMaskWanted)
             return;
-        Camera into = _lensCam != null ? _lensCam : _main;
+        Camera into = _lensCam;
         if (_grassMaskCb == null || _grassMaskCamera != into)
         {
             if (_grassMaskCb != null && _grassMaskCamera != null)

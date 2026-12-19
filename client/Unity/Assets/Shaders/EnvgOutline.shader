@@ -180,8 +180,6 @@ Shader "Justachae/ENVG/Outline"
     float4 _EnvgI2Dim;        // x: how far the tubes' gain is turned down (0 full gain, 1 dark)
     sampler2D _EnvgScene;     // the tube's picture the game's SSAA draws, read through the same full-screen mesh (so at i.uv)
     float4 _EnvgWashout;      // x: strength (0 off)
-    float4 _EnvgParallax;     // x: the thermal lens above the eye's tube (m), y: uv per unit of vertical slope (1 / (2 tan(half
-                              // vertical field))), z: the lens to the right of it (m, negative left), w: the same per horizontal slope
     float4 _EnvgField;        // xy: the thermal picture's half size (uv), z: its soft edge (uv of height), w: 1 on
 
     sampler2D _EnvgDepth;     // linear depth (m) of the scene, as the thermal picture
@@ -220,7 +218,7 @@ Shader "Justachae/ENVG/Outline"
         return previousUvAt(cuv, predicted);
     }
 
-    // The heat's history (pass 36) and how many frames it holds (pass 38). Where last frame saw this very surface (the
+    // The heat's history (pass 22) and how many frames it holds (pass 24). Where last frame saw this very surface (the
     // still world followed exactly by the camera, last frame's depth around that place holding this point's distance),
     // the history is this point's own and the frames are averaged as they come (each new one 1 / (n + 1)), up to
     // HeatFrames: a still view settles to the mean of many frames, as the game's TAA settles its picture.
@@ -321,22 +319,6 @@ Shader "Justachae/ENVG/Outline"
         return abs(heatHistoryAt(previous).r - m1) <= SpreadHeld * sd + 1e-5;
     }
 
-    // the thermal lens sits above the tubes, its axis aligned with theirs at infinity: something near is seen by it a
-    // little lower than by the tubes, by the lens's height over the distance. What shows at a point of the eyepiece is
-    // what the thermal lens sees there: the scene that far above it.
-    float2 thermalUv(float2 uv)
-    {
-        // (uv on the screen; the result in the thermal textures' own uv)
-        if (_EnvgParallax.x <= 0.0 && _EnvgParallax.z == 0.0)
-            return toChain(uv);
-        // seen from the lens, a thing at distance d sits off by the lens's offset over d against the tube's view
-        float2 slope = float2(_EnvgParallax.z * _EnvgParallax.w, _EnvgParallax.x * _EnvgParallax.y);
-        float d = tex2Dlod(_EnvgDepth, float4(toChain(uv), 0, 0)).r;
-        float2 s = slope / max(d, 0.25);
-        d = tex2Dlod(_EnvgDepth, float4(toChain(uv + s), 0, 0)).r;
-        return toChain(uv + slope / max(d, 0.25));
-    }
-
     // the thermal picture is a rectangle (4:3) within the tubes' round field: outside it, the tubes' picture alone
     // when another mod's eyepieces show the picture (EyepieceFusion): xy the tubes' axis on the screen (uv), z how far
     // the device is down (the picture fades in as it settles), w 1; otherwise all 0, the field at the screen's centre
@@ -428,7 +410,7 @@ Shader "Justachae/ENVG/Outline"
         float field = thermalField(i.uv);
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
-        float2 tuv = thermalUv(i.uv);
+        float2 tuv = toChain(i.uv);
         field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
@@ -1136,7 +1118,7 @@ Shader "Justachae/ENVG/Outline"
                 float field = thermalField(i.uv);
                 if (field <= 0.0)
                     return float4(0, 0, 0, 0);
-                float2 tuv = thermalUv(i.uv);
+                float2 tuv = toChain(i.uv);
                 field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
                 // the picture in two layers, as a thermal core's detail enhancement makes it: the base (the heat averaged
                 // over one surface only, so no halo crosses an edge), equalized over the display; the detail (the heat
@@ -1156,139 +1138,116 @@ Shader "Justachae/ENVG/Outline"
             ENDCG
         }
 
-        // 22: normals, with the forward-drawn surfaces' own (from the full depth's slopes, facing the camera)
+        // 22: the heat picture followed in time, as the game's TAA follows its own picture. The scene is copied from a
+        // camera jittered by a sub-pixel each frame: the copy is shifted back, but which pixels an edge covers still
+        // changes from frame to frame (the game smooths that over frames for its picture, not for its buffers), so
+        // every edge of the heat flickered. Last frame's heat fetched from where the motion vectors say this point
+        // was, held within this frame's 3 x 3 neighbourhood (nothing new can be dragged along), blended in.
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
-            #pragma fragment fragNormalsFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma fragment fragHeatTemporal
+            sampler2D _EnvgMotion;
+            float4 fragHeatTemporal(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
-                    return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
-                    return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4x4 _EnvgCamToWorld;
-            float4 _EnvgTan;
-            float3 viewPos(float2 uv)
-            {
-                return float3((uv.x * 2.0 - 1.0) * _EnvgTan.x, (uv.y * 2.0 - 1.0) * _EnvgTan.y, -1.0) * fullLinear(uv);
-            }
-            float4 fragNormalsFwd(v2f i) : SV_Target
-            {
-                float4 g = tex2D(_EnvgNormals, i.uv);
-                if (forwardAt(i.uv) < 0.5)
-                    return g;
                 float2 t = _MainTex_TexelSize.xy;
-                float3 p = viewPos(i.uv);
-                // the slope on the side nearer in depth (the other side may be the ground behind a blade)
-                float3 r = viewPos(i.uv + float2(t.x, 0)) - p, l = p - viewPos(i.uv - float2(t.x, 0));
-                float3 u = viewPos(i.uv + float2(0, t.y)) - p, d = p - viewPos(i.uv - float2(0, t.y));
-                float3 dx = abs(r.z) < abs(l.z) ? r : l;
-                float3 dy = abs(u.z) < abs(d.z) ? u : d;
-                float3 n = cross(dx, dy);
-                if (dot(n, n) < 1e-12 || abs(dx.z) > 0.5 || abs(dy.z) > 0.5)
-                    n = -normalize(p);   // a blade a pixel wide: facing the camera
-                n = normalize(n);
-                if (dot(n, p) > 0)
-                    n = -n;
-                float3 w = normalize(mul((float3x3)_EnvgCamToWorld, n));
-                return float4(w * 0.5 + 0.5, 1);
+                float4 c = tex2D(_MainTex, i.uv);
+                float4 lo = c, hi = c;
+                [unroll] for (int y = -1; y <= 1; y++)
+                {
+                    [unroll] for (int x = -1; x <= 1; x++)
+                    {
+                        float4 v = tex2D(_MainTex, i.uv + float2(x, y) * t);
+                        lo = min(lo, v);
+                        hi = max(hi, v);
+                    }
+                }
+                float predicted;
+                float2 previous = previousUvAt(i.uv, predicted);
+                if (_EnvgHeatTemporal.x <= 0.0 || any(previous < 0.0) || any(previous > 1.0))
+                    return c;
+                // As the game's TAA settles its picture: the copy of a jittered frame, and the textures sampled at
+                // another sub-pixel, change a little every frame though nothing moved; only many frames together are
+                // steady. On the same surface the frames are averaged (see sameSurfaceThen); elsewhere (people,
+                // something that came into view) last frame's heat is held to this frame's neighbourhood, as before.
+                // the gun and the hands: this frame's own heat. They sway on their own against the camera, and no
+                // history of them (followed as the still world, or held at the same place) stays with them: it trailed
+                // a ghost of the gun behind it while it swung (the user's video, ENVG 0.2.52)
+                // (and where the gun was last frame: what it uncovers starts anew, no trail of it left behind)
+                if (nearHeld(i.uv) || nearThen(previous))
+                    return c;
+                if (sameSurfaceThen(previous, predicted))
+                {
+                    if (!historyHolds(i.uv, previous))
+                        return c;
+                    float n = tex2Dlod(_EnvgHeatCount, float4(previous, 0, 0)).r;
+                    n = n >= 0.0 ? min(n, HeatFrames) : 0.0;   // (nothing valid there: none)
+                    // (fewer frames held while the picture moves: each is fetched between pixels, and many such
+                    // fetches soften it; still, all of them)
+                    float moved = length((previous - i.uv) * _EnvgHistSize.zw);
+                    // (a few frames only once it moves at all, as the game's TAA keeps about a fifth of each new frame:
+                    // the picture moves a fraction of a pixel every frame with K-3PS-C's eyepieces (the head sways,
+                    // 0.1-0.4 px a frame), and at up to 32 frames, each fetched between pixels, the history smeared
+                    // into trails, the user's 2026-11-27; many frames only while it holds still)
+                    // (8 while it moves: the jitter runs over 8 places, and with 4 thin far things, covered by only some
+                    // of them, still came and went: the user's, 0.73.28 near fine, far not)
+                    // (and fewer as it moves faster: 8 while it only sways (under half a pixel a frame), down to 3 at two
+                    // pixels a frame and more, walking or turning, where 8 trailed again: the user's, 0.73.29)
+                    float frames = lerp(8.0, 3.0, saturate((moved - 0.5) / 1.5));
+                    n = min(n, lerp(HeatFrames, frames, saturate(moved / 0.1)));
+                    float4 hh = heatHistoryAt(previous);
+                    if (any(hh != hh))
+                        return c;
+                    // held to this frame's range around the point, widened by its spread: the frames' mean of a
+                    // still surface stays inside (and keeps being averaged); what moved off (an edge's old place, a
+                    // ghost) is far outside and is cut back to what is here now
+                    float4 sd = spreadAround(i.uv);
+                    // (the range widened by the spread only while it holds still: moving, old frames on a textured
+                    // wall slipped through the widened range and trailed)
+                    float4 widen = sd * (1.0 - saturate(moved / 0.1));
+                    return lerp(c, clamp(hh, lo - widen, hi + widen), n / (n + 1.0));
+                }
+                float4 hc = tex2D(_EnvgHeatHistory, previous);
+                if (any(hc != hc))
+                    return c;
+                return lerp(c, clamp(hc, lo, hi), _EnvgHeatTemporal.x);
             }
             ENDCG
         }
 
-        // 23: albedo, with the forward-drawn surfaces marked as vegetation (pure green, as the instanced grass)
+        // 23: the tube's picture at the set gain (the eyepieces' copy of it)
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
-            #pragma fragment fragAlbedoFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma fragment fragI2Gain
+            float4 fragI2Gain(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
-                    return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
-                    return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4 fragAlbedoFwd(v2f i) : SV_Target
-            {
-                return forwardAt(i.uv) > 0.5 ? float4(0, 0.25, 0, 1) : tex2D(_MainTex, i.uv);
+                float4 c = tex2D(_MainTex, i.uv);
+                return float4(c.rgb * (1.0 - _EnvgI2Dim.x), c.a);
             }
             ENDCG
         }
 
-        // 24: linear depth, with the forward-drawn surfaces in front
+        // 24: how many frames the heat's history now holds (pass 22): one more where last frame saw the same surface
+        // (up to HeatFrames), one where it was held to the neighbourhood, none where there was no history
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
-            #pragma fragment fragDepthFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma fragment fragHeatCount
+            float4 fragHeatCount(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
+                float predicted;
+                float2 previous = previousUvAt(i.uv, predicted);
+                if (_EnvgHeatTemporal.x <= 0.0 || any(previous < 0.0) || any(previous > 1.0))
                     return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
+                if (nearHeld(i.uv))
                     return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4 fragDepthFwd(v2f i) : SV_Target
-            {
-                float d = tex2D(_EnvgDepth, i.uv).r;
-                if (forwardAt(i.uv) > 0.5)
-                    d = fullLinear(i.uv);
-                return float4(d, d, d, 1);
+                if (sameSurfaceThen(previous, predicted))
+                    return historyHolds(i.uv, previous) ? min(tex2Dlod(_EnvgHeatCount, float4(previous, 0, 0)).r + 1.0, HeatFrames) : 1.0;
+                return 1;
             }
             ENDCG
         }
@@ -1424,7 +1383,7 @@ Shader "Justachae/ENVG/Outline"
                 // view is still (the lines held steady), less as it moves and none from a pixel and a half a frame on.
                 // Each frame's history is fetched between pixels while the view moves, and however sharp the fetch, a
                 // line carried over many frames that way spreads and drops under the threshold: lines thinned while
-                // turning. Moving, the picture is the frame's own; the heat under it is already settled (pass 36).
+                // turning. Moving, the picture is the frame's own; the heat under it is already settled (pass 22).
                 float moved = length((previous - i.uv) * _EnvgHistSize.zw);
                 float v = lerp(c, h, _EnvgTemporal.x * saturate(1.0 - moved / 1.5));
                 return float4(v, v, v, 1);
@@ -1669,120 +1628,6 @@ Shader "Justachae/ENVG/Outline"
                 float3 coreCol = i.tint.a > 0.5 ? i.tint.rgb * strength : _EnvgHudCore.rgb;
                 float3 glowCol = i.tint.a > 0.5 ? i.tint.rgb * 0.6 * strength : _EnvgHudGlow.rgb;
                 return float4(coreCol * core + glowCol * glow, 1);
-            }
-            ENDCG
-        }
-
-        // 36: the heat picture followed in time, as the game's TAA follows its own picture. The scene is copied from a
-        // camera jittered by a sub-pixel each frame: the copy is shifted back, but which pixels an edge covers still
-        // changes from frame to frame (the game smooths that over frames for its picture, not for its buffers), so
-        // every edge of the heat flickered. Last frame's heat fetched from where the motion vectors say this point
-        // was, held within this frame's 3 x 3 neighbourhood (nothing new can be dragged along), blended in.
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragHeatTemporal
-            sampler2D _EnvgMotion;
-            float4 fragHeatTemporal(v2f i) : SV_Target
-            {
-                float2 t = _MainTex_TexelSize.xy;
-                float4 c = tex2D(_MainTex, i.uv);
-                float4 lo = c, hi = c;
-                [unroll] for (int y = -1; y <= 1; y++)
-                {
-                    [unroll] for (int x = -1; x <= 1; x++)
-                    {
-                        float4 v = tex2D(_MainTex, i.uv + float2(x, y) * t);
-                        lo = min(lo, v);
-                        hi = max(hi, v);
-                    }
-                }
-                float predicted;
-                float2 previous = previousUvAt(i.uv, predicted);
-                if (_EnvgHeatTemporal.x <= 0.0 || any(previous < 0.0) || any(previous > 1.0))
-                    return c;
-                // As the game's TAA settles its picture: the copy of a jittered frame, and the textures sampled at
-                // another sub-pixel, change a little every frame though nothing moved; only many frames together are
-                // steady. On the same surface the frames are averaged (see sameSurfaceThen); elsewhere (people,
-                // something that came into view) last frame's heat is held to this frame's neighbourhood, as before.
-                // the gun and the hands: this frame's own heat. They sway on their own against the camera, and no
-                // history of them (followed as the still world, or held at the same place) stays with them: it trailed
-                // a ghost of the gun behind it while it swung (the user's video, ENVG 0.2.52)
-                // (and where the gun was last frame: what it uncovers starts anew, no trail of it left behind)
-                if (nearHeld(i.uv) || nearThen(previous))
-                    return c;
-                if (sameSurfaceThen(previous, predicted))
-                {
-                    if (!historyHolds(i.uv, previous))
-                        return c;
-                    float n = tex2Dlod(_EnvgHeatCount, float4(previous, 0, 0)).r;
-                    n = n >= 0.0 ? min(n, HeatFrames) : 0.0;   // (nothing valid there: none)
-                    // (fewer frames held while the picture moves: each is fetched between pixels, and many such
-                    // fetches soften it; still, all of them)
-                    float moved = length((previous - i.uv) * _EnvgHistSize.zw);
-                    // (a few frames only once it moves at all, as the game's TAA keeps about a fifth of each new frame:
-                    // the picture moves a fraction of a pixel every frame with K-3PS-C's eyepieces (the head sways,
-                    // 0.1-0.4 px a frame), and at up to 32 frames, each fetched between pixels, the history smeared
-                    // into trails, the user's 2026-11-27; many frames only while it holds still)
-                    // (8 while it moves: the jitter runs over 8 places, and with 4 thin far things, covered by only some
-                    // of them, still came and went: the user's, 0.73.28 near fine, far not)
-                    // (and fewer as it moves faster: 8 while it only sways (under half a pixel a frame), down to 3 at two
-                    // pixels a frame and more, walking or turning, where 8 trailed again: the user's, 0.73.29)
-                    float frames = lerp(8.0, 3.0, saturate((moved - 0.5) / 1.5));
-                    n = min(n, lerp(HeatFrames, frames, saturate(moved / 0.1)));
-                    float4 hh = heatHistoryAt(previous);
-                    if (any(hh != hh))
-                        return c;
-                    // held to this frame's range around the point, widened by its spread: the frames' mean of a
-                    // still surface stays inside (and keeps being averaged); what moved off (an edge's old place, a
-                    // ghost) is far outside and is cut back to what is here now
-                    float4 sd = spreadAround(i.uv);
-                    // (the range widened by the spread only while it holds still: moving, old frames on a textured
-                    // wall slipped through the widened range and trailed)
-                    float4 widen = sd * (1.0 - saturate(moved / 0.1));
-                    return lerp(c, clamp(hh, lo - widen, hi + widen), n / (n + 1.0));
-                }
-                float4 hc = tex2D(_EnvgHeatHistory, previous);
-                if (any(hc != hc))
-                    return c;
-                return lerp(c, clamp(hc, lo, hi), _EnvgHeatTemporal.x);
-            }
-            ENDCG
-        }
-        // 37: the tube's picture at the set gain (the eyepieces' copy of it)
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragI2Gain
-            float4 fragI2Gain(v2f i) : SV_Target
-            {
-                float4 c = tex2D(_MainTex, i.uv);
-                return float4(c.rgb * (1.0 - _EnvgI2Dim.x), c.a);
-            }
-            ENDCG
-        }
-
-
-        // 38: how many frames the heat's history now holds (pass 36): one more where last frame saw the same surface
-        // (up to HeatFrames), one where it was held to the neighbourhood, none where there was no history
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragHeatCount
-            float4 fragHeatCount(v2f i) : SV_Target
-            {
-                float predicted;
-                float2 previous = previousUvAt(i.uv, predicted);
-                if (_EnvgHeatTemporal.x <= 0.0 || any(previous < 0.0) || any(previous > 1.0))
-                    return 0;
-                if (nearHeld(i.uv))
-                    return 1;
-                if (sameSurfaceThen(previous, predicted))
-                    return historyHolds(i.uv, previous) ? min(tex2Dlod(_EnvgHeatCount, float4(previous, 0, 0)).r + 1.0, HeatFrames) : 1.0;
-                return 1;
             }
             ENDCG
         }

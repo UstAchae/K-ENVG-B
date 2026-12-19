@@ -10,19 +10,16 @@ internal sealed class EnvgChainInput
 {
     // the scene, at the processing size
     public RenderTexture? Picture, Normals, Depth, Albedo, Specular, Body;
-    // for the own-camera path only (forward-drawn things merged into the deferred buffers)
-    public RenderTexture? FullDepth, NormalsFwd, AlbedoFwd, DepthFwd;
     // working textures, at the processing size
     public RenderTexture? HeatBase, GrassMask;
     public RenderTexture? Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, NormalsSoft, Foliage, HistoryB, Blurred, Surround, Across, Edges, Presence,
         Density, Glow, LocalSquare, LocalMoments, Ridge, LitSoft, AlbedoSoft;
     // temporal smoothing (the game's motion vectors and the edge strength followed in time)
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
-    public bool FromMain = true, MotionReady;
+    public bool MotionReady;
     public int Width, Height, Oversample = 1;
     public Matrix4x4 CamToWorld = Matrix4x4.identity;
     public Vector2 Tan = Vector2.one;
-    public Vector4 ZBuffer;
     public float DeltaTime = 1f / 60f;
 
     // settings (as the config sets them)
@@ -34,7 +31,7 @@ internal sealed class EnvgChainInput
     public float FoliageStepLo = 0.12f, FoliageStepHi = 0.3f;
     public float LineBase = 0.4f, LineHot = 1.2f, LineHotAbove = 12f;
     public float Smoothing = 1f, HeatEdges = 1f, GeometryEdges = 1f, LocalContrast = 1f, ShapeNeedsHeat = 1f, Temporal = 0.8f, Declutter = 1f;
-    public float HeatTemporal = 0.8f;   // the heat picture's own history share (pass 36)
+    public float HeatTemporal = 0.8f;   // the heat picture's own history share (pass 22)
     public int Frame = -1;              // the frame's number (a gap starts the history anew); -1 unknown
 }
 
@@ -52,8 +49,6 @@ internal static class EnvgChain
     private static readonly int BodyId = Shader.PropertyToID("_EnvgBody");
     private static readonly int CamToWorldId = Shader.PropertyToID("_EnvgCamToWorld");
     private static readonly int TanId = Shader.PropertyToID("_EnvgTan");
-    private static readonly int FullDepthId = Shader.PropertyToID("_EnvgFullDepth");
-    private static readonly int ZBufferId = Shader.PropertyToID("_EnvgZBuffer");
     private static readonly int ThermoId = Shader.PropertyToID("_EnvgThermo");
     private static readonly int GrassGainId = Shader.PropertyToID("_EnvgGrassGain");
     private static readonly int GrassMaskId = Shader.PropertyToID("_EnvgGrassMask");
@@ -101,14 +96,14 @@ internal static class EnvgChain
         _depthPrevValid = false;
     }
 
-    // the heat picture's own history (pass 36), ping-ponged
+    // the heat picture's own history (pass 22), ping-ponged
     private static RenderTexture? _heatHistA, _heatHistB;
     private static bool _heatFlip, _heatHistoryValid;
     // last frame's depth, for telling where last frame saw the same surface (the heat's history kept whole there)
     private static RenderTexture? _depthPrev;
     private static bool _depthPrevValid;
     private static readonly int DepthPrevId = Shader.PropertyToID("_EnvgDepthPrev");
-    // how many frames the heat's history holds, per pixel (pass 38), ping-pong with the history
+    // how many frames the heat's history holds, per pixel (pass 24), ping-pong with the history
     private static RenderTexture? _countA, _countB;
     private static int _lastFrame = -1;
     private static readonly int HeatCountId = Shader.PropertyToID("_EnvgHeatCount"), HistSizeId = Shader.PropertyToID("_EnvgHistSize");
@@ -254,22 +249,10 @@ internal static class EnvgChain
             cb.SetGlobalTexture(BodyId, t.Body);
         cb.SetGlobalMatrix(CamToWorldId, t.CamToWorld);
         cb.SetGlobalVector(TanId, new Vector4(t.Tan.x, t.Tan.y, t.Tan.x, t.Tan.y));
-        // (own camera) what was drawn forward joins the deferred buffers: its depth, a normal from it, the vegetation mark
-        if (!t.FromMain && t.FullDepth != null && t.NormalsFwd != null && t.AlbedoFwd != null && t.DepthFwd != null)
-        {
-            cb.SetGlobalTexture(FullDepthId, t.FullDepth);
-            cb.SetGlobalVector(ZBufferId, t.ZBuffer);
-            cb.Blit(t.Normals, t.NormalsFwd, m, 22);
-            cb.Blit(t.Albedo, t.AlbedoFwd, m, 23);
-            cb.Blit(t.Depth, t.DepthFwd, m, 24);
-            cb.SetGlobalTexture(NormalsId, t.NormalsFwd);
-            cb.SetGlobalTexture(AlbedoId, t.AlbedoFwd);
-            cb.SetGlobalTexture(DepthId, t.DepthFwd);
-        }
         if (t.GrassMask != null)
             cb.SetGlobalTexture(GrassMaskId, t.GrassMask);
         cb.SetGlobalVector(GrassGainId, new Vector4(t.GrassGain, t.RoadWarm, 0f, 0f));
-        cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.FromMain ? t.BodyHeat : 0f, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
+        cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.BodyHeat, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
         // only the sun heats surfaces enough to show (lamps and torches don't): the light's heating is scaled by daylight
         cb.SetGlobalVector(ThermoId, new Vector4(t.Air, t.LightHeating * t.Daylight, t.SkyCooling, 800f));
         // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
@@ -329,7 +312,7 @@ internal static class EnvgChain
             }
         }
         _lastFrame = t.Frame;
-        if (t.FromMain && t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
+        if (t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
         {
             // (made anew at another size, the history and its count hold nothing yet: the history starts anew)
             RenderTexture? wasA = _heatHistA, wasB = _heatHistB, wasCa = _countA, wasCb = _countB;
@@ -351,8 +334,8 @@ internal static class EnvgChain
             if (depthPrevOk)
                 cb.SetGlobalTexture(DepthPrevId, _depthPrev);
             cb.SetGlobalVector(HeatTemporalId, new Vector4(_heatHistoryValid ? t.HeatTemporal : 0f, _heatHistoryValid && depthPrevOk ? 1f : 0f, 0f, 0f));
-            cb.Blit(t.HistoryB, next, m, 36);
-            cb.Blit(t.HistoryB, countNow, m, 38);
+            cb.Blit(t.HistoryB, next, m, 22);
+            cb.Blit(t.HistoryB, countNow, m, 24);
             cb.Blit(next, t.HistoryB);
             _heatHistoryValid = true;
         }
@@ -408,7 +391,7 @@ internal static class EnvgChain
         // like the game's TAA: last frame's edge strength, brought to where things are now by the game's motion vectors
         // and held within this frame's neighbourhood, blended in before the threshold
         RenderTexture followed = t.Edges!;
-        if (t.FromMain && t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
+        if (t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
         {
             RenderTexture previous = _edgeFlip ? t.EdgeHistA : t.EdgeHistB;
             RenderTexture next = _edgeFlip ? t.EdgeHistB : t.EdgeHistA;
