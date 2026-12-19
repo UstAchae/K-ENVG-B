@@ -99,16 +99,14 @@ internal static class EnvgPods
             _cupItem = cup;
             _cupL = _cupR = null;
             _podL = _podR = null;
-            _lens = null;
             _lookFrames = LookFor;
         }
-        if (Gone(_podL) || Gone(_podR) || Gone(_lens))
+        if (Gone(_podL) || Gone(_podR))
         {
             _podL = _podR = null;
-            _lens = null;
             _lookFrames = LookFor;
         }
-        bool missing = _podL == null || _podR == null || _lens == null || (cup != null && (_cupL == null || _cupR == null));
+        bool missing = _podL == null || _podR == null || (cup != null && (_cupL == null || _cupR == null));
         if (_lookFrames > 0)
         {
             _lookUntil = Time.unscaledTime + LookSeconds;
@@ -194,10 +192,6 @@ internal static class EnvgPods
         }
     }
 
-    // the thermal objective's marker on the worn device (the lens camera stands there)
-    private static Transform? _lens;
-    internal static Transform? Lens => _lens;
-
     // a node destroyed, or on a model the game has put aside (not shown: a model made anew leaves the old one inactive)
     private static bool Gone(Transform? t) => t is not null && (t == null || !t.gameObject.activeInHierarchy);
 
@@ -213,7 +207,6 @@ internal static class EnvgPods
             switch (t.name)
             {
                 case "envgb_pod_L": _podL = t; break;
-                case "envgb_thermal_lens": _lens = t; break;
                 case "envgb_pod_R": _podR = t; break;
                 case "envgb_eyecup_pod_L": _cupL = t; break;
                 case "envgb_eyecup_pod_R": _cupR = t; break;
