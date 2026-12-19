@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.59";
+    public const string Version = "0.73.60";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -959,13 +959,12 @@ internal static class EnvgFusion
             return;
         if (_grassMaskCb == null || _grassMaskFrame != Time.frameCount || !GrassMaskWanted)
         {
-            if (_grassMaskCb != null && _grassMaskFrame != Time.frameCount)
-                _grassMaskCb.Clear();
-            if (_grassMaskCb != null)
-            {
-                _grassMaskCb.SetRenderTarget(GrassMask);
-                _grassMaskCb.ClearRenderTarget(false, true, Color.clear);
-            }
+            // no grass this frame: an empty mask, cleared here and now. (It was cleared by the grass's own command buffer,
+            // which is only made where grass is drawn: on a map without any, Factory, or indoors from the start, the mask
+            // kept what its memory held before, an old picture, and that was taken off the heat as grass: old outlines
+            // stood in the picture.)
+            _grassMaskCb?.Clear();
+            EnvgChain.Blank(GrassMask);
             return;
         }
         _grassMaskCb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
@@ -1184,6 +1183,7 @@ internal static class EnvgFusion
             Free(ref texture);
             texture = new RenderTexture(width, height, depth, format) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             texture.Create();
+            EnvgChain.Blank(texture);
         }
         return texture;
     }
