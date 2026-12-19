@@ -266,7 +266,7 @@ internal static class EnvgChain
         if (depthNow != null && fineWidth >= 32 && fineHeight >= 32)
         {
             Ensure(ref _depthHalf, fineWidth / 2, fineHeight / 2, RenderTextureFormat.RGFloat, "Justachae thermal depth, half size");
-            Step(cb, depthNow, _depthHalf, m, 39);
+            Step(cb, depthNow, _depthHalf, m, 37);
             cb.SetGlobalTexture(DepthHalfId, _depthHalf);
         }
         if (t.GrassMask != null)
@@ -474,7 +474,7 @@ internal static class EnvgChain
     private static readonly int WideId = Shader.PropertyToID("_EnvgWide");
     // A wide one (a step of 2.5 pixels or more: smooth over a dozen pixels and more) is worked out at half the size:
     // across on a half-size copy, then down into the full size, each pixel keeping its own value and, over one surface,
-    // its own depth (passes 39 to 41). A quarter of the pixels and half the taps across, half the taps down: the chain's
+    // its own depth (passes 37 to 39). A quarter of the pixels and half the taps across, half the taps down: the chain's
     // largest cost (measured offline at the game's size: the wide blurs were three quarters of it).
     private static readonly int DepthHalfId = Shader.PropertyToID("_EnvgDepthHalf");
     private static readonly int WideOwnId = Shader.PropertyToID("_EnvgWideOwn");
@@ -500,14 +500,14 @@ internal static class EnvgChain
             RenderTexture _halfSrc = pair[0], _halfMid = pair[1];
             float half = step * 0.5f;
             // (over one surface: one texel of each four, as it is; else their average)
-            if (sameSurface) Step(cb, from, _halfSrc, m, 39); else Step(cb, from, _halfSrc);
+            if (sameSurface) Step(cb, from, _halfSrc, m, 37); else Step(cb, from, _halfSrc);
             cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * half, Mathf.Ceil(3f * 1.69f * half), 1f / hw, 0f));
-            Step(cb, _halfSrc, _halfMid, m, sameSurface ? 40 : 33);
+            Step(cb, _halfSrc, _halfMid, m, sameSurface ? 38 : 33);
             cb.SetGlobalVector(WideId, _wideNow = new Vector4(1.69f * half, Mathf.Ceil(3f * 1.69f * half), 0f, 1f / hh));
             if (sameSurface)
             {
                 cb.SetGlobalTexture(WideOwnId, from);
-                Step(cb, _halfMid, to, m, 41);
+                Step(cb, _halfMid, to, m, 39);
             }
             else
                 Step(cb, _halfMid, to, m, 33);
