@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.64";
+    public const string Version = "0.73.65";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -240,7 +240,7 @@ internal static class EnvgFusion
     private static readonly AccessTools.FieldRef<SSAAPropagator, RenderTexture[]> PropagatorHdr =
         AccessTools.FieldRefAccess<SSAAPropagator, RenderTexture[]>("_resampledColorTargetHDR");
     private static int Oversample = 1;  // processing pixels per detector pixel, each way (热像渲染倍数)
-    // The thermal picture at the frame's own pixels, made finer by a DLSS of its own (EnvgUpscaler): the copies are then
+    // The thermal picture at the frame's own pixels, made finer by a DLSS or FSR of its own (EnvgUpscaler): the copies are then
     // the frame's pixels one for one, its sub-pixel offset left in them. _outScale: the screen's pixels to one of them.
     private static bool _raw;
     private static float _outScale = 1f;
@@ -255,9 +255,9 @@ internal static class EnvgFusion
             _ssaaOf = main;
             _ssaa = main.GetComponent<SSAAImpl>();
         }
-        if (_ssaa == null || !_ssaa.UsesDLSSUpscaler() || Screen.width <= main.pixelWidth)
+        if (_ssaa == null || Screen.width <= main.pixelWidth)
             return false;
-        return EnvgUpscaler.Ready;
+        return EnvgUpscaler.Fits(_ssaa);
     }
 
     // a crop's size in the frame's pixels: by steps, and never smaller than it has been
@@ -1396,6 +1396,7 @@ internal static class EnvgFusion
                 // (not here: the offset is what the upscaler makes the finer picture from)
                 EnvgUpscaler.Jitter = new Vector2(jitter.x * main.pixelWidth, jitter.y * main.pixelHeight);
                 EnvgUpscaler.Ratio = _outScale;
+                EnvgFsr.Tan = new Vector2(_tan.x * c.z, _tan.y * c.w);
                 jitter = Vector2.zero;
             }
             CopyMain(main, normals, depth, albedo, jitter);
