@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.63";
+    public const string Version = "0.73.64";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -127,6 +127,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         SightLayer.Note = text => Log?.LogInfo("ENVG: " + text);
         ThermalScene.Hook();
         var harmony = new Harmony(Guid);
+        EnvgUpscaler.Watch(harmony);
         MethodInfo? final = AccessTools.Method(typeof(SSAAImpl), "OnRenderImage");
         if (final != null)
             harmony.Patch(final, postfix: new HarmonyMethod(typeof(EnvgFusion), nameof(EnvgFusion.AfterFinalImage)));
