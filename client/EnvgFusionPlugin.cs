@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.71";
+    public const string Version = "0.73.72";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -790,7 +790,10 @@ internal static class EnvgFusion
         _fuseDraw.SetRenderTarget(dest);
         _fuseDraw.SetViewport(new Rect(0f, 0f, dest.width, dest.height));
         _fuseDraw.DrawMesh(_fuseQuad, Matrix4x4.identity, Material, 0, pass);
-        Symbology(_fuseDraw, dest, at, show, settled);
+        // (its writing: after this, by K-3PS-C, over the picture put out of focus near, where it asks for it so)
+        _writeAt = at; _writeSettled = settled; _writeShow = show;
+        if (!EyepieceLink.WritesAfter)
+            Symbology(_fuseDraw, dest, _writeAt, _writeShow, _writeSettled);
         Graphics.ExecuteCommandBuffer(_fuseDraw);
         // the screen's own draw keeps the field at the centre
         Material.SetVector(FieldAtId, Vector4.zero);
@@ -803,6 +806,24 @@ internal static class EnvgFusion
         return true;
     }
     private static CommandBuffer? _fuseDraw;
+
+    // What the display writes over the picture (EyepieceFusion.RegisterOverlay, K-3PS-C 2.0.61): called right after FuseInto
+    // on the same frame, once what is near is out of focus, so that the writing stays sharp over the gun.
+    private static float _writeSettled;
+    private static Vector4 _writeAt;
+    private static string _writeShow = "";
+    private static CommandBuffer? _writeDraw;
+    internal static void WriteOver(RenderTexture dest)
+    {
+        if (_fusedFrame != Time.frameCount || Material == null || _fuseQuad == null)
+            return;
+        _writeDraw ??= new CommandBuffer { name = "Justachae ENVG writing" };
+        _writeDraw.Clear();
+        _writeDraw.SetRenderTarget(dest);
+        _writeDraw.SetViewport(new Rect(0f, 0f, dest.width, dest.height));
+        Symbology(_writeDraw, dest, _writeAt, _writeShow, _writeSettled);
+        Graphics.ExecuteCommandBuffer(_writeDraw);
+    }
 
     private static readonly int I2DimId = Shader.PropertyToID("_EnvgI2Dim");
     // the tubes' gain over the game's own night vision, without K-3PS-C's eyepieces: full (the gain keys act only in
