@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.70";
+    public const string Version = "0.73.71";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -1353,12 +1353,12 @@ internal static class EnvgFusion
             EnvgChain.ResetHistory();
         Ensure(ref EdgeHistA, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae ENVG edges, followed A");
         Ensure(ref EdgeHistB, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae ENVG edges, followed B");
-        Ensure(ref AlbedoSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG albedo, averaged");
+        Ensure(ref AlbedoSoft, Mathf.Max(fineWidth / 2, 16), Mathf.Max(fineHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG albedo, averaged, half size");
         Ensure(ref Presence, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG line presence");
         Ensure(ref Density, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG line density, half size");   // (wide and smooth: half the size)
-        Ensure(ref Glow, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG line glow, half size");   // (wide and smooth: half the size)
+        Ensure(ref Glow, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae ENVG line glow, quarter size");   // (wide and smooth: a quarter of the size)
         Ensure(ref LocalSquare, outWidth, outHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae ENVG heat squared");
-        Ensure(ref LocalMoments, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae ENVG local moments, half size");   // (wide and smooth: half the size)
+        Ensure(ref LocalMoments, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae ENVG local moments, quarter size");   // (wide and smooth: a quarter of the size)
 
         {
             // the main camera's own frame, the only one drawn
