@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.73";
+    public const string Version = "0.73.74";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -401,7 +401,7 @@ internal static class EnvgFusion
             if (request.hasError)
                 return;
             float now = Time.unscaledTime;
-            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, now - _heLastTime, false);
+            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, EnvgFusionPlugin.AirTemperature?.Value ?? 15f, now - _heLastTime, false);
             _heLastTime = now;
         });
     }
