@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.68";
+    public const string Version = "0.73.69";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -1756,7 +1756,7 @@ internal static class EnvgFusion
             EFT.Player? player = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ? Comfort.Common.Singleton<EFT.GameWorld>.Instance.MainPlayer : null;
             if (LinesShown && _scopeOverPass >= 0)
                 _throughLens = AimedLens();
-            _sightsLate = SightLayer.Frame(player, _throughLens != null);
+            _sightsLate = SightLayer.Frame(player, _throughLens);
         }
         if (_sightsLate > 0 || _throughLens != null)
         {
