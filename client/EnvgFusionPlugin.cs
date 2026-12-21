@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.67";
+    public const string Version = "0.73.68";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -165,16 +165,16 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         bool worn = EnvgFusion.EnvgbDown || EnvgFusion.WornDevice != null;   // (read first: it notes the worn device this frame)
         if (worn && EnvgFusion.WornDevice != null && !Cursor.visible)
         {
-            if (PodLeft != null && PodLeft.Value.IsDown())
+            if (!ClipOnLink.TakesModeArrows && PodLeft != null && PodLeft.Value.IsDown())
                 EnvgPods.Toggle(false);
-            if (PodRight != null && PodRight.Value.IsDown())
+            if (!ClipOnLink.TakesModeArrows && PodRight != null && PodRight.Value.IsDown())
                 EnvgPods.Toggle(true);
         }
         EnvgPods.Update(EnvgFusion.Wearer, EnvgFusion.WornDevice);
         // ← →: the device's modes (not while a menu, the inventory or the map has the cursor)
         if (EnvgFusion.Active && Show != null && !Cursor.visible)
         {
-            int step = alt ? 0 : NextMode != null && NextMode.Value.IsDown() ? 1 : PreviousMode != null && PreviousMode.Value.IsDown() ? -1 : 0;
+            int step = alt || ClipOnLink.TakesModeArrows ? 0 : NextMode != null && NextMode.Value.IsDown() ? 1 : PreviousMode != null && PreviousMode.Value.IsDown() ? -1 : 0;
             if (step != 0)
             {
                 int at = System.Array.IndexOf(Modes, Show.Value);
