@@ -43,6 +43,16 @@ internal static class EnvgHud
     // what glyphs the symbology needs
     private const string Chars = "0123456789.:-° ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
+    // The font found and its glyphs added once the raid's world is made (its loading screen): done on the first
+    // frame the display was drawn, the search over every loaded font and the glyphs rasterised into the dynamic ones
+    // made that frame 112 ms (the first flip-down's trace, 2026-12-22 15:55).
+    internal static void Prepare()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool ok = EnsureFont();
+        EnvgFusionPlugin.Log?.LogInfo("ENVG: the display's font " + (ok ? "ready" : "not found") + " in " + clock.Elapsed.TotalMilliseconds.ToString("F1") + " ms, as the raid loads");
+    }
+
     private static bool EnsureFont()
     {
         if (_font != null)

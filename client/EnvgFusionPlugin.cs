@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.92";
+    public const string Version = "0.73.93";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
@@ -166,8 +166,14 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         Log.LogInfo(Name + " " + Version + " loaded");
     }
 
+    private static bool _fontPrepared;
     private void Update()
     {
+        if (!_fontPrepared && Comfort.Common.Singleton<EFT.GameWorld>.Instantiated)
+        {
+            _fontPrepared = true;
+            EnvgHud.Prepare();
+        }
         ThermalScene.Tick();
         BrnvgLink.Ensure();
         // Alt + ← →: the pods (not while a menu, the inventory or the map has the cursor); with Alt held the plain arrows
