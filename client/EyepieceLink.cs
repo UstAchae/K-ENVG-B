@@ -12,6 +12,7 @@ internal static class EyepieceLink
     private const string TypeName = "EFTNewCamera.Interop.EyepieceFusion";
     private const string AssemblyName = "JustachaeThirdPersonCamera";
     private static Func<int>? _claimedFrame;
+    internal static bool Bound => _claimedFrame != null;   // (K-3PS-C's eyepieces there to claim the device)
     private static Func<Vector4>? _field;
     private static Func<float>? _deployed;
     // optional (not in every v1): the tubes' gain the eyepieces apply to both tubes (1 full, 0 dark)
