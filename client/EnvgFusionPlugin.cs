@@ -29,7 +29,7 @@ public sealed class EnvgFusionPlugin : MonoBehaviour
     private ConfigFile? _config;
     public const string Guid = "justachae.envgfusion";
     public const string Name = "Justachae's ENVG-B Thermal Outline";
-    public const string Version = "0.73.95";
+    public const string Version = "0.73.96";
     private const string Section = "ENVG-B 热像轮廓";
     private const string Advanced = "ENVG-B 热像轮廓 · 高级";
 
