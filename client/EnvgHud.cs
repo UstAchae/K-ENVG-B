@@ -129,7 +129,7 @@ internal static class EnvgHud
 
     // Adds the symbology to the eyepiece picture: within the thermal rectangle (centre and half sizes in dest pixels).
     // gainLevel: the I2 gain bar's level (0..1) while it shows, below 0 when it doesn't
-    internal static void Draw(CommandBuffer cb, Material m, Camera main, RenderTexture dest, Vector2 centre, Vector2 half, Vector2 axisUv, string mode, float strength, float gainLevel)
+    internal static void Draw(CommandBuffer cb, Material m, Camera main, RenderTexture dest, Vector2 centre, Vector2 half, Vector2 axisUv, string mode, float strength, float gainLevel, float contrastLevel = -1f)
     {
         if (!EnsureFont() || _font == null || strength <= 0f)
             return;
@@ -216,21 +216,26 @@ internal static class EnvgHud
         // inside the thermal rectangle along its left edge (outside it, to the left, lies the left eye's view, which shows
         // the tube's own picture), while it changes and a moment after: the tubes' gain, a yellow bar as the device
         // shows it (an outline filled from the bottom), "I2 GAIN" under it, both kept within the rectangle
-        if (gainLevel >= 0f)
+        Bar(gainLevel, centre.x - half.x + 0.9f * ts, "I2 GAIN", 0f);
+        // the outline's contrast the same way at the right edge, its label ending inside the rectangle
+        Bar(contrastLevel, centre.x + half.x - 0.9f * ts, "CONTRAST", 1f);
+        void Bar(float level, float gx, string label, float align)
         {
+            if (level < 0f)
+                return;
             _paint = GainColour;
-            float gx = centre.x - half.x + 0.9f * ts, gTop = centre.y + 0.55f * half.y, gBottom = centre.y - 0.45f * half.y;
+            float gTop = centre.y + 0.55f * half.y, gBottom = centre.y - 0.45f * half.y;
             float gw = 0.32f * ts, gMid = 0.5f * (gTop + gBottom), gHalf = 0.5f * (gTop - gBottom);
             Box(gx, gTop, gw, line * 0.5f, 0.3f * ts);
             Box(gx, gBottom, gw, line * 0.5f, 0.3f * ts);
             Box(gx - gw, gMid, line * 0.5f, gHalf, 0.3f * ts);
             Box(gx + gw, gMid, line * 0.5f, gHalf, 0.3f * ts);
-            float inner = gHalf - 2f * line, filled = 2f * inner * Mathf.Clamp01(gainLevel);
+            float inner = gHalf - 2f * line, filled = 2f * inner * Mathf.Clamp01(level);
             if (filled > 0.5f)
                 Box(gx, gBottom + 2f * line + 0.5f * filled, gw - 2f * line, 0.5f * filled, 0.25f * ts);
             n = 0;
-            Put("I2 GAIN", ref n);
-            Text(_buf, n, gx - gw, gBottom - 1.2f * ts, 0.7f * ts, 0f);
+            Put(label, ref n);
+            Text(_buf, n, align > 0.5f ? gx + gw : gx - gw, gBottom - 1.2f * ts, 0.7f * ts, align);
             _paint = Own;
         }
 
